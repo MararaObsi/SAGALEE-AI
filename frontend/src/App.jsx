@@ -1,4 +1,3 @@
-
 import { useEffect, useRef, useState } from "react";
 import {
   AudioLines,
@@ -28,6 +27,8 @@ import {
   WandSparkles,
   X,
 } from "lucide-react";
+
+import { checkBackendConnection } from "./services/api";
 
 const languages = [
   { code: "am", name: "Amharic", native: "አማርኛ" },
@@ -62,6 +63,7 @@ function App() {
   const [notice, setNotice] = useState("");
   const [dragging, setDragging] = useState(false);
 
+  // Create audio preview URL
   useEffect(() => {
     if (!file) {
       setAudioUrl("");
@@ -74,19 +76,36 @@ function App() {
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
+  // Check backend connection
+  useEffect(() => {
+    checkBackendConnection()
+      .then((data) => {
+        console.log("Backend connected:", data);
+      })
+      .catch((error) => {
+        console.error("Backend connection failed:", error);
+      });
+  }, []);
+
+  // Automatically clear notifications
   useEffect(() => {
     if (!notice) return;
+
     const timer = setTimeout(() => setNotice(""), 4000);
+
     return () => clearTimeout(timer);
   }, [notice]);
 
   const formatTime = (time) => {
     if (!Number.isFinite(time)) return "00:00";
+
     const minutes = Math.floor(time / 60);
     const seconds = Math.floor(time % 60);
+
     return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
   };
 
+  // Handle audio file selection
   const handleFile = (selectedFile) => {
     if (!selectedFile) return;
 
@@ -109,9 +128,11 @@ function App() {
     setDuration(0);
     setPlaying(false);
     setLyrics(initialLyrics);
+
     setNotice("Your song has been added to the studio.");
   };
 
+  // Play and pause audio
   const togglePlay = async () => {
     if (!audioRef.current) {
       setNotice("Upload a song before playing audio.");
@@ -131,6 +152,7 @@ function App() {
     }
   };
 
+  // Select translation languages
   const toggleTarget = (code) => {
     setTargets((current) =>
       current.includes(code)
@@ -139,6 +161,7 @@ function App() {
     );
   };
 
+  // Prepare song
   const handlePrepare = () => {
     if (!file) {
       setNotice("Upload your song first to prepare your project.");
@@ -150,6 +173,7 @@ function App() {
     );
   };
 
+  // Export lyrics
   const handleExport = () => {
     const content = [
       "SAGALE AI - SONG LYRICS",
@@ -171,13 +195,17 @@ function App() {
 
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
+
     link.href = url;
     link.download = "sagale-lyrics.txt";
     link.click();
+
     URL.revokeObjectURL(url);
+
     setNotice("Your lyrics have been exported.");
   };
 
+  // Decorative waveform
   const waveform = Array.from({ length: 90 }, (_, i) =>
     12 + Math.abs(Math.sin(i * 0.37) * Math.cos(i * 0.13)) * 78
   );
@@ -219,10 +247,12 @@ function App() {
               <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-indigo-600 shadow-lg shadow-violet-900/40">
                 <AudioWaveform size={24} />
               </div>
+
               <div>
                 <p className="text-lg font-extrabold tracking-tight">
                   SAGALE<span className="text-violet-400"> AI</span>
                 </p>
+
                 <p className="text-[9px] font-bold uppercase tracking-[0.22em] text-slate-500">
                   Music language studio
                 </p>
@@ -258,6 +288,7 @@ function App() {
               >
                 <Icon size={19} />
                 {name}
+
                 {activePage === name && (
                   <span className="ml-auto h-1.5 w-1.5 rounded-full bg-violet-400" />
                 )}
@@ -290,11 +321,16 @@ function App() {
           <div className="mt-auto p-5">
             <div className="relative overflow-hidden rounded-2xl border border-violet-400/20 bg-gradient-to-br from-violet-600/25 via-indigo-600/10 to-[#111827] p-5">
               <div className="absolute -right-8 -top-8 h-24 w-24 rounded-full bg-violet-400/20 blur-2xl" />
+
               <div className="relative">
                 <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl bg-violet-400/15 text-violet-300">
                   <Sparkles size={19} />
                 </div>
-                <p className="text-sm font-bold">Music without barriers.</p>
+
+                <p className="text-sm font-bold">
+                  Music without barriers.
+                </p>
+
                 <p className="mt-2 text-xs leading-5 text-slate-400">
                   Discover the meaning behind every song.
                 </p>
@@ -305,12 +341,18 @@ function App() {
               <div className="flex h-10 w-10 items-center justify-center rounded-full border border-violet-400/30 bg-violet-500/15 font-bold text-violet-200">
                 S
               </div>
+
               <div>
                 <p className="text-sm font-semibold">Studio user</p>
-                <p className="text-xs text-slate-500">Personal workspace</p>
+                <p className="text-xs text-slate-500">
+                  Personal workspace
+                </p>
               </div>
+
               <button
-                onClick={() => setNotice("Profile settings will be available soon.")}
+                onClick={() =>
+                  setNotice("Profile settings will be available soon.")
+                }
                 className="ml-auto text-slate-500 hover:text-white"
                 aria-label="Profile options"
               >
@@ -336,6 +378,7 @@ function App() {
 
                 <div>
                   <p className="text-sm font-bold">{activePage}</p>
+
                   <p className="hidden text-xs text-slate-500 sm:block">
                     Your personal music workspace
                   </p>
@@ -345,6 +388,7 @@ function App() {
               <div className="flex items-center gap-2 sm:gap-4">
                 <div className="hidden items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 md:flex">
                   <Search size={16} className="text-slate-500" />
+
                   <input
                     placeholder="Search projects..."
                     className="w-32 bg-transparent text-xs outline-none placeholder:text-slate-500"
@@ -357,6 +401,7 @@ function App() {
                   aria-label="Notifications"
                 >
                   <Bell size={18} />
+
                   <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-violet-400" />
                 </button>
 
@@ -371,6 +416,7 @@ function App() {
             {/* Premium hero section */}
             <section className="relative mb-8 overflow-hidden rounded-[28px] border border-violet-400/15 bg-gradient-to-br from-[#21194a] via-[#171c3b] to-[#101a2b] p-6 shadow-2xl shadow-violet-950/20 sm:p-9 lg:p-11">
               <div className="pointer-events-none absolute -right-20 -top-32 h-80 w-80 rounded-full bg-violet-500/20 blur-[90px]" />
+
               <div className="pointer-events-none absolute bottom-[-120px] right-[25%] h-64 w-64 rounded-full bg-indigo-500/15 blur-[80px]" />
 
               <div className="relative grid items-center gap-8 lg:grid-cols-[1.4fr_0.6fr]">
@@ -382,6 +428,7 @@ function App() {
 
                   <h1 className="max-w-2xl text-4xl font-extrabold leading-tight tracking-tight sm:text-5xl lg:text-[58px]">
                     Every song has a story.
+
                     <span className="mt-1 block bg-gradient-to-r from-violet-300 via-purple-300 to-indigo-300 bg-clip-text text-transparent">
                       Understand every word.
                     </span>
@@ -402,7 +449,11 @@ function App() {
                     </button>
 
                     <button
-                      onClick={() => setNotice("Your recent projects will appear here once project saving is connected.")}
+                      onClick={() =>
+                        setNotice(
+                          "Your recent projects will appear here once project saving is connected."
+                        )
+                      }
                       className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/[0.05] px-5 py-3.5 text-sm font-semibold text-white transition hover:bg-white/10"
                     >
                       <FolderOpen size={17} />
@@ -414,13 +465,17 @@ function App() {
                 <div className="hidden justify-center lg:flex">
                   <div className="relative flex h-56 w-56 items-center justify-center rounded-full border border-violet-300/20 bg-violet-400/[0.05] shadow-[0_0_80px_rgba(139,92,246,0.12)]">
                     <div className="absolute inset-5 rounded-full border border-violet-300/20" />
+
                     <div className="absolute inset-10 rounded-full border border-violet-300/20" />
+
                     <div className="flex h-24 w-24 items-center justify-center rounded-3xl bg-gradient-to-br from-violet-500 to-indigo-600 shadow-2xl shadow-violet-950/60">
                       <AudioLines size={43} />
                     </div>
+
                     <div className="absolute -right-3 top-10 rounded-xl border border-white/10 bg-[#171a39] p-3 text-violet-300 shadow-xl">
                       <Languages size={22} />
                     </div>
+
                     <div className="absolute -bottom-1 left-1 rounded-xl border border-white/10 bg-[#171a39] p-3 text-indigo-300 shadow-xl">
                       <Headphones size={22} />
                     </div>
@@ -437,12 +492,14 @@ function App() {
                 value={file ? "1 song loaded" : "No song loaded"}
                 color="violet"
               />
+
               <OverviewCard
                 icon={Globe2}
                 label="Available languages"
                 value="3 languages"
                 color="indigo"
               />
+
               <OverviewCard
                 icon={AudioLines}
                 label="Studio status"
@@ -461,8 +518,10 @@ function App() {
                       <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500/25 to-indigo-500/10 text-violet-300">
                         <AudioWaveform size={22} />
                       </div>
+
                       <div>
                         <h2 className="font-bold">Audio workspace</h2>
+
                         <p className="mt-1 text-xs text-slate-500">
                           Upload and preview your song
                         </p>
@@ -497,15 +556,19 @@ function App() {
                         <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-violet-400/20 bg-gradient-to-br from-violet-500/20 to-indigo-500/10 text-violet-300 shadow-lg shadow-violet-950/20 transition group-hover:scale-105">
                           <Upload size={29} />
                         </div>
+
                         <h3 className="text-base font-bold">
                           Drop your song here
                         </h3>
+
                         <p className="mt-2 text-sm text-slate-400">
                           Or click to browse your computer
                         </p>
+
                         <span className="mt-5 rounded-lg border border-white/10 bg-white/[0.03] px-4 py-2 text-xs text-slate-400">
                           MP3 · WAV · M4A · AAC · OGG · FLAC
                         </span>
+
                         <span className="mt-3 text-[11px] text-slate-600">
                           Maximum file size: 25 MB
                         </span>
@@ -521,6 +584,7 @@ function App() {
                             <h3 className="truncate text-sm font-bold">
                               {file.name}
                             </h3>
+
                             <p className="mt-1 text-xs text-slate-500">
                               {(file.size / (1024 * 1024)).toFixed(2)} MB · Audio file
                             </p>
@@ -544,7 +608,9 @@ function App() {
                           {waveform.map((height, index) => {
                             const progress =
                               duration > 0 ? currentTime / duration : 0;
-                            const isPlayed = index / waveform.length <= progress;
+
+                            const isPlayed =
+                              index / waveform.length <= progress;
 
                             return (
                               <div
@@ -581,13 +647,16 @@ function App() {
                               value={Math.min(currentTime, duration || 100)}
                               onChange={(event) => {
                                 const value = Number(event.target.value);
+
                                 if (audioRef.current) {
                                   audioRef.current.currentTime = value;
                                 }
+
                                 setCurrentTime(value);
                               }}
                               className="w-full accent-violet-500"
                             />
+
                             <div className="mt-1 flex justify-between text-[11px] tabular-nums text-slate-500">
                               <span>{formatTime(currentTime)}</span>
                               <span>{formatTime(duration)}</span>
@@ -616,7 +685,9 @@ function App() {
                       type="file"
                       accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,audio/*"
                       className="hidden"
-                      onChange={(event) => handleFile(event.target.files?.[0])}
+                      onChange={(event) =>
+                        handleFile(event.target.files?.[0])
+                      }
                     />
                   </div>
                 </section>
@@ -626,6 +697,7 @@ function App() {
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-5 py-5 sm:px-7">
                     <div>
                       <h2 className="font-bold">Lyrics workspace</h2>
+
                       <p className="mt-1 text-xs text-slate-500">
                         Edit and organize your song lyrics
                       </p>
@@ -669,6 +741,7 @@ function App() {
                             ? "Same language · Different writing system"
                             : "Translated lyrics"}
                       </span>
+
                       <span className="rounded-md bg-white/[0.04] px-2 py-1 text-[10px] text-slate-500">
                         Editable
                       </span>
@@ -701,8 +774,10 @@ function App() {
                     <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-violet-500/25 to-indigo-500/10 text-violet-300">
                       <Languages size={21} />
                     </div>
+
                     <div>
                       <h2 className="font-bold">Language settings</h2>
+
                       <p className="mt-1 text-xs text-slate-500">
                         Choose your language preferences
                       </p>
@@ -716,16 +791,20 @@ function App() {
                   <div className="relative mb-7">
                     <select
                       value={sourceLanguage}
-                      onChange={(event) => setSourceLanguage(event.target.value)}
+                      onChange={(event) =>
+                        setSourceLanguage(event.target.value)
+                      }
                       className="w-full appearance-none rounded-xl border border-white/10 bg-[#0b1220] px-4 py-3.5 pr-10 text-sm outline-none transition focus:border-violet-400/50"
                     >
                       <option value="auto">Auto detect language</option>
+
                       {languages.map((language) => (
                         <option key={language.code} value={language.code}>
                           {language.name} · {language.native}
                         </option>
                       ))}
                     </select>
+
                     <ChevronDown
                       size={16}
                       className="pointer-events-none absolute right-4 top-4 text-slate-500"
@@ -736,6 +815,7 @@ function App() {
                     <label className="text-xs font-bold text-slate-400">
                       Translation languages
                     </label>
+
                     <span className="text-[10px] font-semibold text-violet-300">
                       {targets.length} selected
                     </span>
@@ -759,6 +839,7 @@ function App() {
                             <p className="text-sm font-semibold">
                               {language.name}
                             </p>
+
                             <p className="mt-1 text-xs text-slate-500">
                               {language.native}
                             </p>
@@ -783,6 +864,7 @@ function App() {
                       <Globe2 size={15} className="text-violet-300" />
                       Language workflow
                     </div>
+
                     <p className="mt-2 text-xs leading-6 text-slate-500">
                       Transcription creates the original lyrics. Transliteration
                       changes the writing system. Translation changes the language.
@@ -799,6 +881,7 @@ function App() {
                       <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-violet-300/20 bg-violet-400/10 text-violet-200">
                         <WandSparkles size={23} />
                       </div>
+
                       <span className="rounded-full border border-violet-300/20 bg-violet-300/10 px-3 py-1.5 text-[10px] font-bold tracking-wider text-violet-200">
                         AI WORKFLOW
                       </span>
@@ -807,6 +890,7 @@ function App() {
                     <h2 className="text-xl font-extrabold">
                       Ready to understand your song?
                     </h2>
+
                     <p className="mt-3 text-sm leading-6 text-slate-300/80">
                       Prepare your audio for transcription and language transformation.
                     </p>
@@ -825,6 +909,7 @@ function App() {
                           <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-violet-300/20 bg-violet-400/10 text-[10px] font-bold text-violet-200">
                             0{index + 1}
                           </span>
+
                           {step}
                         </div>
                       ))}
@@ -850,8 +935,12 @@ function App() {
                     <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-400/10 text-emerald-300">
                       <Headphones size={20} />
                     </div>
+
                     <div>
-                      <h3 className="text-sm font-bold">Made for music lovers</h3>
+                      <h3 className="text-sm font-bold">
+                        Made for music lovers
+                      </h3>
+
                       <p className="mt-1 text-xs text-slate-500">
                         A new way to understand songs.
                       </p>
@@ -874,8 +963,12 @@ function App() {
               </div>
             </div>
 
+            {/* Footer */}
             <footer className="mt-10 flex flex-col justify-between gap-3 border-t border-white/[0.07] py-7 text-xs text-slate-500 sm:flex-row">
-              <p>© {new Date().getFullYear()} SAGALE AI. All rights reserved.</p>
+              <p>
+                © {new Date().getFullYear()} SAGALE AI. All rights reserved.
+              </p>
+
               <p className="flex items-center gap-2">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 Your music. Your language. Your story.
@@ -892,7 +985,9 @@ function App() {
           className="fixed bottom-5 right-5 z-[60] flex max-w-sm items-start gap-3 rounded-2xl border border-violet-400/20 bg-[#17152a] p-4 text-sm text-violet-100 shadow-2xl shadow-black/40"
         >
           <Sparkles size={18} className="mt-0.5 shrink-0 text-violet-300" />
+
           <p className="flex-1 leading-6">{notice}</p>
+
           <button
             onClick={() => setNotice("")}
             aria-label="Dismiss notification"
@@ -919,8 +1014,10 @@ function OverviewCard({ icon: Icon, label, value, color }) {
       >
         <Icon size={22} />
       </div>
+
       <div className="min-w-0">
         <p className="text-xs text-slate-500">{label}</p>
+
         <p className="mt-1 truncate text-sm font-bold text-slate-100">
           {value}
         </p>
