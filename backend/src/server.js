@@ -24,6 +24,7 @@ app.get("/", (req, res) => {
   res.json({
     message: "Welcome to SAGALE AI Backend!",
     status: "Server is running successfully",
+    aiProvider: process.env.COLAB_ML_URL ? "colab" : "openai",
   });
 });
 

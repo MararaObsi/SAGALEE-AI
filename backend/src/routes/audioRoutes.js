@@ -46,6 +46,32 @@ function getOpenAI() {
   return new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 }
 
+async function callColab(pathname, init) {
+  const baseUrl = process.env.COLAB_ML_URL?.replace(/\/+$/, "");
+  const token = process.env.COLAB_ML_TOKEN;
+  if (!baseUrl || !token) {
+    const error = new Error("Start the SAGALE Colab notebook and set COLAB_ML_URL and COLAB_ML_TOKEN in backend/.env.");
+    error.status = 503;
+    throw error;
+  }
+  try {
+    return await fetch(`${baseUrl}${pathname}`, {
+      ...init,
+      headers: { ...(init.headers || {}), Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(300_000),
+    });
+  } catch {
+    const error = new Error("Could not reach the Colab model. Confirm its runtime is still connected and the tunnel URL is current.");
+    error.status = 503;
+    throw error;
+  }
+}
+
+async function colabErrorMessage(response) {
+  const data = await response.json().catch(() => ({}));
+  return data.detail || data.message || `Colab model request failed (HTTP ${response.status}).`;
+}
+
 function apiError(error) {
   const status = Number(error?.status);
   if (status === 401 || status === 403) return { status: 502, message: "The AI service rejected the server credentials. Check the backend API key." };
@@ -91,6 +117,15 @@ router.post("/transcribe", handleUpload, async (req, res) => {
     if (sourceLanguage !== "auto" && !languageNames[sourceLanguage]) {
       return res.status(400).json({ success: false, message: "Choose a supported source language." });
     }
+    if (process.env.COLAB_ML_URL) {
+      const formData = new FormData();
+      const audioBytes = await fs.promises.readFile(req.file.path);
+      formData.append("audio", new Blob([audioBytes], { type: req.file.mimetype || "application/octet-stream" }), req.file.originalname);
+      formData.append("sourceLanguage", sourceLanguage);
+      const response = await callColab("/api/audio/transcribe", { method: "POST", body: formData });
+      if (!response.ok) return res.status(response.status).json({ success: false, message: await colabErrorMessage(response) });
+      return res.json(await response.json());
+    }
     const openai = getOpenAI();
     const options = {
       file: fs.createReadStream(req.file.path),
@@ -130,6 +165,15 @@ router.post("/transform", express.json({ limit: "128kb" }), async (req, res) => 
   if (!Object.keys(tasks).length) return res.json({ success: true, transliteration: "", translations: {} });
 
   try {
+    if (process.env.COLAB_ML_URL) {
+      const response = await callColab("/api/audio/transform", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lyrics, sourceLanguage, targetLanguages }),
+      });
+      if (!response.ok) return res.status(response.status).json({ success: false, message: await colabErrorMessage(response) });
+      return res.json(await response.json());
+    }
     const openai = getOpenAI();
     const response = await openai.responses.create({
       model: process.env.OPENAI_TEXT_MODEL || "gpt-6-luna",

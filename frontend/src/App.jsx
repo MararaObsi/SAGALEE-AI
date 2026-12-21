@@ -83,6 +83,7 @@ function App() {
   const [modal, setModal] = useState("");
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [backendStatus, setBackendStatus] = useState("checking");
+  const [backendProvider, setBackendProvider] = useState("openai");
   const [profileName, setProfileName] = useState(() => localStorage.getItem("sagale-profile-name") || "Studio user");
   const [nameDraft, setNameDraft] = useState(profileName);
   const [motionEnabled, setMotionEnabled] = useState(() => localStorage.getItem("sagale-motion") !== "off");
@@ -108,7 +109,10 @@ function App() {
   // Check backend connection
   useEffect(() => {
     checkBackendConnection()
-      .then(() => setBackendStatus("online"))
+      .then((data) => {
+        setBackendStatus("online");
+        setBackendProvider(data.aiProvider || "openai");
+      })
       .catch(() => setBackendStatus("offline"));
   }, []);
 
@@ -1031,7 +1035,7 @@ function App() {
                       }
                       className="w-full appearance-none rounded-xl border border-white/10 bg-[#0b1220] px-4 py-3.5 pr-10 text-sm outline-none transition focus:border-violet-400/50"
                     >
-                      <option value="auto">Auto detect language</option>
+                      <option value="auto" disabled={backendProvider === "colab"}>Auto detect language{backendProvider === "colab" ? " (choose a language for Colab)" : ""}</option>
 
                       {languages.map((language) => (
                         <option key={language.code} value={language.code}>
@@ -1228,7 +1232,7 @@ function App() {
                   <span><span className="block text-sm font-semibold">Interface animations</span><span className="mt-1 block text-xs leading-5 text-slate-500">Use subtle motion and hover effects throughout the studio.</span></span>
                   <input type="checkbox" checked={motionEnabled} onChange={(event) => { setMotionEnabled(event.target.checked); localStorage.setItem("sagale-motion", event.target.checked ? "on" : "off"); }} className="h-5 w-5 accent-violet-500" />
                 </label>
-                <div className="rounded-2xl border border-white/[0.07] bg-[#0b1220] p-4"><p className="text-sm font-semibold">Backend connection</p><p className="mt-1 text-xs text-slate-500">{backendStatus === "online" ? "Connected and ready to process audio." : backendStatus === "offline" ? "Not connected. Start the backend server and check again." : "Checking the backend…"}</p><button onClick={async () => { setBackendStatus("checking"); try { await checkBackendConnection(); setBackendStatus("online"); setNotice("Backend connection is working."); } catch { setBackendStatus("offline"); setNotice("Could not reach the backend at the configured API address."); } }} className="mt-3 rounded-lg border border-violet-400/20 px-3 py-2 text-xs font-semibold text-violet-200">Check connection</button></div>
+                <div className="rounded-2xl border border-white/[0.07] bg-[#0b1220] p-4"><p className="text-sm font-semibold">Backend connection</p><p className="mt-1 text-xs text-slate-500">{backendStatus === "online" ? `Connected · ${backendProvider === "colab" ? "Colab model" : "OpenAI API"}` : backendStatus === "offline" ? "Not connected. Start the backend server and check again." : "Checking the backend…"}</p><button onClick={async () => { setBackendStatus("checking"); try { const data = await checkBackendConnection(); setBackendProvider(data.aiProvider || "openai"); setBackendStatus("online"); setNotice("Backend connection is working."); } catch { setBackendStatus("offline"); setNotice("Could not reach the backend at the configured API address."); } }} className="mt-3 rounded-lg border border-violet-400/20 px-3 py-2 text-xs font-semibold text-violet-200">Check connection</button></div>
                 <p className="px-1 text-[11px] leading-5 text-slate-500">Your browser’s reduced-motion preference is respected automatically.</p>
               </div>
             )}
