@@ -24,26 +24,37 @@ import {
   Sparkles,
   Upload,
   Volume2,
+  VolumeX,
   WandSparkles,
   X,
 } from "lucide-react";
 
-import { checkBackendConnection, uploadAudio } from "./services/api";
+import { checkBackendConnection, transformLyrics, transcribeAudio, uploadAudio } from "./services/api";
 
 const languages = [
-  { code: "am", name: "Amharic", native: "አማርኛ" },
+  { code: "am", name: "Amharic", native: "\u12A0\u121B\u122D\u129B" },
   { code: "om", name: "Afaan Oromoo", native: "Afaan Oromoo" },
   { code: "en", name: "English", native: "English" },
 ];
 
-const initialLyrics = {
-  original:
-    "Your original song lyrics will appear here after transcription.\n\nEvery song has a story. Every word deserves to be understood.",
-  transliteration:
-    "Your transliteration will appear here when supported by the original language.",
-  translation:
-    "Your selected language translations will appear here.",
-};
+const emptyLyrics = { original: "", transliteration: "", translation: "" };
+const HISTORY_KEY = "sagale-ai-projects-v1";
+
+function readHistory() {
+  try {
+    const value = JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+function formatTranslations(translations) {
+  return Object.entries(translations || {})
+    .filter(([, text]) => Boolean(text?.trim()))
+    .map(([code, text]) => `${languages.find((language) => language.code === code)?.name || code}\n${text}`)
+    .join("\n\n────────────────────────\n\n");
+}
 
 function App() {
   const fileInput = useRef(null);
@@ -52,28 +63,44 @@ function App() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [activePage, setActivePage] = useState("Studio");
   const [file, setFile] = useState(null);
-  const [audioUrl, setAudioUrl] = useState("");
   const [playing, setPlaying] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [duration, setDuration] = useState(0);
   const [currentTime, setCurrentTime] = useState(0);
   const [sourceLanguage, setSourceLanguage] = useState("auto");
   const [targets, setTargets] = useState(["om", "en"]);
   const [activeTab, setActiveTab] = useState("original");
-  const [lyrics, setLyrics] = useState(initialLyrics);
+  const [lyrics, setLyrics] = useState(emptyLyrics);
   const [notice, setNotice] = useState("");
   const [dragging, setDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadedFile, setUploadedFile] = useState(null);
+  const [processing, setProcessing] = useState(false);
+  const [history, setHistory] = useState(readHistory);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [currentProjectId, setCurrentProjectId] = useState(null);
+  const [currentSongName, setCurrentSongName] = useState("");
+  const [modal, setModal] = useState("");
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [backendStatus, setBackendStatus] = useState("checking");
+  const [profileName, setProfileName] = useState(() => localStorage.getItem("sagale-profile-name") || "Studio user");
+  const [nameDraft, setNameDraft] = useState(profileName);
+  const [motionEnabled, setMotionEnabled] = useState(() => localStorage.getItem("sagale-motion") !== "off");
 
-  // Create audio preview URL
   useEffect(() => {
-    if (!file) {
-      setAudioUrl("");
-      return;
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 50)));
+    } catch {
+      console.warn("Unable to save project history to browser storage.");
     }
+  }, [history]);
 
+  // Attach the selected file to the native audio player.
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!file || !audio) return;
     const url = URL.createObjectURL(file);
-    setAudioUrl(url);
+    audio.src = url;
 
     return () => URL.revokeObjectURL(url);
   }, [file]);
@@ -81,12 +108,20 @@ function App() {
   // Check backend connection
   useEffect(() => {
     checkBackendConnection()
-      .then((data) => {
-        console.log("Backend connected:", data);
-      })
-      .catch((error) => {
-        console.error("Backend connection failed:", error);
-      });
+      .then(() => setBackendStatus("online"))
+      .catch(() => setBackendStatus("offline"));
+  }, []);
+
+  useEffect(() => {
+    const handleEscape = (event) => {
+      if (event.key === "Escape") {
+        setModal("");
+        setNotificationsOpen(false);
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
   }, []);
 
   // Automatically clear notifications
@@ -126,11 +161,14 @@ function App() {
     }
 
     setFile(selectedFile);
+    setCurrentSongName(selectedFile.name);
     setUploadedFile(null);
     setCurrentTime(0);
     setDuration(0);
     setPlaying(false);
-    setLyrics(initialLyrics);
+    setMuted(false);
+    setLyrics(emptyLyrics);
+    setCurrentProjectId(null);
 
     setNotice("Your song has been added to the studio.");
   };
@@ -191,22 +229,97 @@ function App() {
   };
 
   // Prepare song
-  const handlePrepare = () => {
+  const handlePrepare = async () => {
     if (!file) {
-      setNotice("Upload your song first to prepare your project.");
+      setNotice("Select a song first to prepare your project.");
       return;
     }
+    if (processing) return;
+    if (!targets.length) {
+      setNotice("Choose at least one translation language.");
+      return;
+    }
+    setProcessing(true);
+    setNotice("Transcribing your song...");
+    try {
+      const result = await transcribeAudio(file, sourceLanguage);
+      const detectedCode = result.detectedLanguages?.[0]?.code;
+      const effectiveSourceLanguage = sourceLanguage !== "auto"
+        ? sourceLanguage
+        : languages.some((language) => language.code === detectedCode)
+          ? detectedCode
+          : /[\u1200-\u137f]/u.test(result.transcription) ? "am" : "auto";
+      const completedLyrics = { original: result.transcription, transliteration: "", translation: "" };
+      setSourceLanguage(effectiveSourceLanguage);
+      setLyrics(completedLyrics);
+      setActiveTab("original");
+      setNotice("Transcription complete. Preparing selected language versions...");
+      try {
+        const transformed = await transformLyrics(result.transcription, effectiveSourceLanguage, targets);
+        completedLyrics.transliteration = transformed.transliteration || "";
+        completedLyrics.translation = formatTranslations(transformed.translations);
+        setLyrics({ ...completedLyrics });
+        setNotice(completedLyrics.transliteration || completedLyrics.translation
+          ? "Your song is ready. You can edit, copy, and export each result."
+          : "Your transcription is ready. No additional language versions were needed.");
+      } catch (error) {
+        setNotice(`Lyrics were transcribed, but language processing failed: ${error.message}`);
+      }
+      const project = {
+        id: crypto.randomUUID(),
+        name: file.name,
+        createdAt: new Date().toISOString(),
+        sourceLanguage: effectiveSourceLanguage,
+        targetLanguages: [...targets],
+        lyrics: { ...completedLyrics },
+      };
+      setHistory((current) => [project, ...current].slice(0, 50));
+      setCurrentProjectId(project.id);
+    } catch (error) {
+      setNotice(error.message || "Unable to process this song.");
+    } finally {
+      setProcessing(false);
+    }
+  };
 
-    setNotice(
-      "Your song is ready. AI processing will be connected when we build the backend."
-    );
+  const openProject = (project) => {
+    setCurrentProjectId(project.id);
+    setLyrics(project.lyrics);
+    setSourceLanguage(project.sourceLanguage || "auto");
+    setTargets(project.targetLanguages || []);
+    setCurrentSongName(project.name);
+    setActivePage("Studio");
+    setActiveTab("original");
+    setNotice(`Opened ${project.name}.`);
+  };
+
+  const deleteProject = (id) => {
+    setHistory((current) => current.filter((project) => project.id !== id));
+    if (currentProjectId === id) {
+      setCurrentProjectId(null);
+      setLyrics(emptyLyrics);
+    }
+    setNotice("Project removed from history.");
+  };
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(lyrics[activeTab] || "");
+      setNotice("Lyrics copied to clipboard.");
+    } catch {
+      setNotice("Clipboard access was blocked by your browser.");
+    }
   };
 
   // Export lyrics
   const handleExport = () => {
+    if (!Object.values(lyrics).some((value) => value.trim())) {
+      setNotice("There are no lyrics to export yet.");
+      return;
+    }
     const content = [
       "SAGALE AI - SONG LYRICS",
-      `Song: ${file?.name || "Untitled song"}`,
+      `Song: ${currentSongName || file?.name || "Untitled song"}`,
       "",
       "ORIGINAL LYRICS",
       lyrics.original,
@@ -226,10 +339,9 @@ function App() {
     const link = document.createElement("a");
 
     link.href = url;
-    link.download = "sagale-lyrics.txt";
+    link.download = `${(currentSongName || file?.name || "sagale-lyrics").replace(/\.[^.]+$/, "")}-lyrics.txt`;
     link.click();
-
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 
     setNotice("Your lyrics have been exported.");
   };
@@ -246,13 +358,21 @@ function App() {
   ];
 
   const closeMobile = () => setMobileOpen(false);
+  const pageMotion = motionEnabled ? "sagale-enter" : "";
+  const saveProfileName = () => {
+    const nextName = nameDraft.trim().slice(0, 32) || "Studio user";
+    setProfileName(nextName);
+    localStorage.setItem("sagale-profile-name", nextName);
+    setModal("");
+    setNotice("Your profile name was saved.");
+  };
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-[#080d19] text-white">
+    <div className={`min-h-screen overflow-x-hidden bg-[#080d19] text-white ${motionEnabled ? "" : "motion-off"}`}>
       {/* Background glow */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        <div className="absolute -left-40 top-0 h-[450px] w-[450px] rounded-full bg-violet-700/10 blur-[130px]" />
-        <div className="absolute -right-40 top-[35%] h-[450px] w-[450px] rounded-full bg-indigo-600/10 blur-[140px]" />
+        <div className={`absolute -left-40 top-0 h-[450px] w-[450px] rounded-full bg-violet-700/10 blur-[130px] ${motionEnabled ? "sagale-orb" : ""}`} />
+        <div className={`absolute -right-40 top-[35%] h-[450px] w-[450px] rounded-full bg-indigo-600/10 blur-[140px] ${motionEnabled ? "sagale-orb sagale-orb-delay" : ""}`} />
       </div>
 
       <div className="relative flex min-h-screen">
@@ -272,7 +392,7 @@ function App() {
           }`}
         >
           <div className="flex h-[82px] items-center justify-between border-b border-white/[0.07] px-6">
-            <a href="#" className="flex items-center gap-3">
+            <button onClick={() => { setActivePage("Studio"); closeMobile(); }} className="flex items-center gap-3 text-left">
               <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-indigo-600 shadow-lg shadow-violet-900/40">
                 <AudioWaveform size={24} />
               </div>
@@ -286,7 +406,7 @@ function App() {
                   Music language studio
                 </p>
               </div>
-            </a>
+            </button>
 
             <button
               onClick={closeMobile}
@@ -331,7 +451,7 @@ function App() {
             </p>
 
             <button
-              onClick={() => setNotice("Settings will be available soon.")}
+              onClick={() => { setModal("settings"); closeMobile(); }}
               className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm text-slate-400 transition hover:bg-white/[0.05] hover:text-white"
             >
               <Settings size={19} />
@@ -339,7 +459,7 @@ function App() {
             </button>
 
             <button
-              onClick={() => setNotice("Help center will be available soon.")}
+              onClick={() => { setModal("help"); closeMobile(); }}
               className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm text-slate-400 transition hover:bg-white/[0.05] hover:text-white"
             >
               <HelpCircle size={19} />
@@ -372,16 +492,14 @@ function App() {
               </div>
 
               <div>
-                <p className="text-sm font-semibold">Studio user</p>
+                <p className="max-w-28 truncate text-sm font-semibold">{profileName}</p>
                 <p className="text-xs text-slate-500">
                   Personal workspace
                 </p>
               </div>
 
               <button
-                onClick={() =>
-                  setNotice("Profile settings will be available soon.")
-                }
+                onClick={() => { setNameDraft(profileName); setModal("profile"); }}
                 className="ml-auto text-slate-500 hover:text-white"
                 aria-label="Profile options"
               >
@@ -418,32 +536,44 @@ function App() {
                 <div className="hidden items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 md:flex">
                   <Search size={16} className="text-slate-500" />
 
-                  <input
-                    placeholder="Search projects..."
-                    className="w-32 bg-transparent text-xs outline-none placeholder:text-slate-500"
-                  />
+                    <input
+                      value={searchTerm}
+                      onChange={(event) => {
+                        setSearchTerm(event.target.value);
+                        if (event.target.value) setActivePage("My Projects");
+                      }}
+                      placeholder="Search projects..."
+                      className="w-32 bg-transparent text-xs outline-none placeholder:text-slate-500"
+                    />
                 </div>
 
                 <button
-                  onClick={() => setNotice("You're all caught up!")}
+                  onClick={() => setNotificationsOpen((open) => !open)}
                   className="relative flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.03] text-slate-400 transition hover:text-white"
                   aria-label="Notifications"
                 >
                   <Bell size={18} />
 
-                  <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-violet-400" />
+                  {history.length > 0 && <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-violet-400" />}
                 </button>
 
-                <div className="flex h-10 w-10 items-center justify-center rounded-full border border-violet-400/30 bg-gradient-to-br from-violet-500/30 to-indigo-500/20 text-sm font-bold text-violet-200">
-                  S
-                </div>
+                <button onClick={() => { setNameDraft(profileName); setModal("profile"); }} aria-label="Open profile settings" className="flex h-10 w-10 items-center justify-center rounded-full border border-violet-400/30 bg-gradient-to-br from-violet-500/30 to-indigo-500/20 text-sm font-bold text-violet-200 transition hover:scale-105">
+                  {profileName.charAt(0).toUpperCase()}
+                </button>
               </div>
             </div>
+            {notificationsOpen && (
+              <div className="absolute right-4 top-[68px] z-50 w-[min(340px,calc(100vw-2rem))] rounded-2xl border border-white/10 bg-[#111827] p-4 shadow-2xl sm:right-8">
+                <div className="mb-3 flex items-center justify-between"><h3 className="text-sm font-bold">Recent activity</h3><button onClick={() => setNotificationsOpen(false)} aria-label="Close notifications" className="rounded-lg p-1 text-slate-400 hover:bg-white/5"><X size={16} /></button></div>
+                {history.length ? <button onClick={() => { openProject(history[0]); setNotificationsOpen(false); }} className="w-full rounded-xl border border-white/[0.07] bg-white/[0.03] p-3 text-left"><p className="text-xs font-semibold text-violet-200">Latest song processed</p><p className="mt-1 truncate text-sm">{history[0].name}</p><p className="mt-1 text-[11px] text-slate-500">{new Date(history[0].createdAt).toLocaleString()}</p></button> : <p className="rounded-xl bg-white/[0.03] p-3 text-xs text-slate-400">No processed songs yet. Your completed work will show here.</p>}
+                <p className="mt-3 text-[11px] text-slate-500">Backend: <span className={backendStatus === "online" ? "text-emerald-300" : backendStatus === "offline" ? "text-rose-300" : "text-amber-300"}>{backendStatus === "online" ? "Connected" : backendStatus === "offline" ? "Unavailable" : "Checking…"}</span></p>
+              </div>
+            )}
           </header>
 
           <div className="mx-auto max-w-[1500px] px-4 py-7 sm:px-7 sm:py-9 lg:px-10">
             {/* Premium hero section */}
-            <section className="relative mb-8 overflow-hidden rounded-[28px] border border-violet-400/15 bg-gradient-to-br from-[#21194a] via-[#171c3b] to-[#101a2b] p-6 shadow-2xl shadow-violet-950/20 sm:p-9 lg:p-11">
+            <section className={`relative mb-8 overflow-hidden rounded-[28px] border border-violet-400/15 bg-gradient-to-br from-[#21194a] via-[#171c3b] to-[#101a2b] p-6 shadow-2xl shadow-violet-950/20 sm:p-9 lg:p-11 ${pageMotion}`}>
               <div className="pointer-events-none absolute -right-20 -top-32 h-80 w-80 rounded-full bg-violet-500/20 blur-[90px]" />
 
               <div className="pointer-events-none absolute bottom-[-120px] right-[25%] h-64 w-64 rounded-full bg-indigo-500/15 blur-[80px]" />
@@ -478,11 +608,7 @@ function App() {
                     </button>
 
                     <button
-                      onClick={() =>
-                        setNotice(
-                          "Your recent projects will appear here once project saving is connected."
-                        )
-                      }
+                      onClick={() => setActivePage("My Projects")}
                       className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/[0.05] px-5 py-3.5 text-sm font-semibold text-white transition hover:bg-white/10"
                     >
                       <FolderOpen size={17} />
@@ -497,7 +623,7 @@ function App() {
 
                     <div className="absolute inset-10 rounded-full border border-violet-300/20" />
 
-                    <div className="flex h-24 w-24 items-center justify-center rounded-3xl bg-gradient-to-br from-violet-500 to-indigo-600 shadow-2xl shadow-violet-950/60">
+                      <div className={`flex h-24 w-24 items-center justify-center rounded-3xl bg-gradient-to-br from-violet-500 to-indigo-600 shadow-2xl shadow-violet-950/60 ${motionEnabled ? "sagale-float" : ""}`}>
                       <AudioLines size={43} />
                     </div>
 
@@ -514,7 +640,7 @@ function App() {
             </section>
 
             {/* Overview cards */}
-            <div className="mb-8 grid gap-4 sm:grid-cols-3">
+            <div className={`mb-8 grid gap-4 sm:grid-cols-3 ${motionEnabled ? "sagale-stagger" : ""}`}>
               <OverviewCard
                 icon={Music2}
                 label="Current project"
@@ -537,7 +663,40 @@ function App() {
               />
             </div>
 
-            {/* Main workspace */}
+            {activePage !== "Studio" ? (
+              <section className="rounded-2xl border border-white/10 bg-[#101827]/90 p-5 shadow-xl sm:p-7">
+                <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-xl font-bold">{activePage}</h2>
+                    <p className="mt-1 text-sm text-slate-500">Your processed songs are saved in this browser.</p>
+                  </div>
+                  <div className="flex gap-2">
+                    {history.length > 0 && <button onClick={() => { if (window.confirm("Clear all saved project history from this browser?")) { setHistory([]); setCurrentProjectId(null); setNotice("All saved project history was cleared."); } }} className="rounded-xl border border-rose-400/20 px-4 py-2.5 text-sm font-semibold text-rose-200">Clear history</button>}
+                    <button onClick={() => setActivePage("Studio")} className="rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold">Back to studio</button>
+                  </div>
+                </div>
+                {history.filter((project) => project.name.toLowerCase().includes(searchTerm.toLowerCase())).length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-white/10 px-5 py-12 text-center text-sm text-slate-500">
+                    {searchTerm ? "No saved songs match your search." : "No processed songs yet. Prepare a song to add it here."}
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {history.filter((project) => project.name.toLowerCase().includes(searchTerm.toLowerCase())).map((project) => (
+                      <article key={project.id} className="flex flex-wrap items-center gap-4 rounded-xl border border-white/[0.07] bg-[#0b1220] p-4">
+                        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-violet-500/10 text-violet-300"><FileAudio size={20} /></div>
+                        <div className="min-w-0 flex-1">
+                          <h3 className="truncate text-sm font-semibold">{project.name}</h3>
+                          <p className="mt-1 text-xs text-slate-500">{new Date(project.createdAt).toLocaleString()} · {project.lyrics.original.length.toLocaleString()} characters transcribed</p>
+                        </div>
+                        <button onClick={() => openProject(project)} className="rounded-lg border border-violet-400/20 px-3 py-2 text-xs font-semibold text-violet-200">Open lyrics</button>
+                        <button onClick={() => deleteProject(project.id)} aria-label={`Delete ${project.name} from history`} className="rounded-lg p-2 text-slate-500 hover:bg-red-500/10 hover:text-red-300"><X size={17} /></button>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            ) : (
+            /* Main workspace */
             <div className="grid items-start gap-6 2xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.75fr)]">
               <div className="min-w-0 space-y-6">
                 {/* Audio card */}
@@ -604,7 +763,7 @@ function App() {
                       </button>
                     ) : (
                       <>
-                        <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-4">
                           <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500/25 to-indigo-500/10 text-violet-300">
                             <FileAudio size={27} />
                           </div>
@@ -644,12 +803,12 @@ function App() {
                             return (
                               <div
                                 key={index}
-                                className={`w-full max-w-[6px] rounded-full transition-colors ${
+                                className={`w-full max-w-[6px] rounded-full transition-colors ${playing && motionEnabled ? "sagale-wave" : ""} ${
                                   isPlayed
                                     ? "bg-violet-400"
                                     : "bg-violet-400/35"
                                 }`}
-                                style={{ height: `${height}%` }}
+                                style={{ height: `${height}%`, animationDelay: `${index * 18}ms` }}
                               />
                             );
                           })}
@@ -692,12 +851,14 @@ function App() {
                             </div>
                           </div>
 
-                          <Volume2 size={19} className="hidden text-slate-400 sm:block" />
+                          <div className="hidden items-center gap-2 sm:flex">
+                            <button onClick={() => { const nextMuted = !muted; setMuted(nextMuted); if (audioRef.current) audioRef.current.muted = nextMuted; }} aria-label={muted ? "Unmute audio" : "Mute audio"} className="text-slate-400 hover:text-white">{muted ? <VolumeX size={18} /> : <Volume2 size={18} />}</button>
+                            <input aria-label="Audio volume" type="range" min="0" max="1" step="0.05" defaultValue="1" onChange={(event) => { if (audioRef.current) { audioRef.current.volume = Number(event.target.value); audioRef.current.muted = false; } setMuted(false); }} className="w-16 accent-violet-500" />
+                          </div>
                         </div>
 
                         <audio
                           ref={audioRef}
-                          src={audioUrl}
                           onLoadedMetadata={(event) =>
                             setDuration(event.currentTarget.duration || 0)
                           }
@@ -747,9 +908,10 @@ function App() {
                       type="file"
                       accept=".mp3,.wav,.m4a,.aac,.ogg,.flac,audio/*"
                       className="hidden"
-                      onChange={(event) =>
-                        handleFile(event.target.files?.[0])
-                      }
+                      onChange={(event) => {
+                        handleFile(event.target.files?.[0]);
+                        event.currentTarget.value = "";
+                      }}
                     />
                   </div>
                 </section>
@@ -765,6 +927,12 @@ function App() {
                       </p>
                     </div>
 
+                    <div className="flex gap-2">
+                    <button
+                      onClick={handleCopy}
+                      disabled={!lyrics[activeTab]}
+                      className="flex items-center gap-2 rounded-xl border border-white/10 px-3 py-2.5 text-xs font-bold text-slate-300 transition hover:bg-white/5 disabled:opacity-40"
+                    >Copy</button>
                     <button
                       onClick={handleExport}
                       className="flex items-center gap-2 rounded-xl border border-violet-400/20 bg-violet-500/10 px-4 py-2.5 text-xs font-bold text-violet-200 transition hover:bg-violet-500/20"
@@ -772,6 +940,7 @@ function App() {
                       <Download size={15} />
                       Export TXT
                     </button>
+                    </div>
                   </div>
 
                   <div className="flex gap-1 overflow-x-auto border-b border-white/[0.07] px-4 pt-3">
@@ -798,7 +967,7 @@ function App() {
                     <div className="mb-4 flex items-center justify-between">
                       <span className="text-xs text-slate-400">
                         {activeTab === "original"
-                          ? "Original language lyrics"
+                            ? `Original lyrics · ${languages.find((language) => language.code === sourceLanguage)?.name || "Detected language"}`
                           : activeTab === "transliteration"
                             ? "Same language · Different writing system"
                             : "Translated lyrics"}
@@ -811,12 +980,16 @@ function App() {
 
                     <textarea
                       value={lyrics[activeTab]}
-                      onChange={(event) =>
-                        setLyrics((current) => ({
-                          ...current,
-                          [activeTab]: event.target.value,
-                        }))
-                      }
+                      onChange={(event) => {
+                        const updatedLyrics = { ...lyrics, [activeTab]: event.target.value };
+                        setLyrics(updatedLyrics);
+                        if (currentProjectId) {
+                          setHistory((current) => current.map((project) => project.id === currentProjectId
+                            ? { ...project, lyrics: updatedLyrics }
+                            : project));
+                        }
+                      }}
+                      placeholder={activeTab === "original" ? "Your transcribed lyrics will appear here after processing." : activeTab === "transliteration" ? "Amharic transliteration will appear here when available." : "Selected translations will appear here after processing."}
                       className="min-h-[230px] w-full resize-y rounded-2xl border border-white/[0.07] bg-[#0b1220] p-5 text-sm leading-8 text-slate-300 outline-none transition placeholder:text-slate-600 focus:border-violet-400/50 focus:ring-2 focus:ring-violet-500/10"
                     />
 
@@ -979,14 +1152,15 @@ function App() {
 
                     <button
                       onClick={handlePrepare}
+                      disabled={processing || !file}
                       className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-4 text-sm font-bold shadow-lg shadow-violet-950/40 transition hover:-translate-y-0.5 hover:from-violet-500 hover:to-indigo-500"
                     >
-                      <Sparkles size={17} />
-                      Prepare my song
+                      {processing ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" /> : <Sparkles size={17} />}
+                      {processing ? "Preparing your song..." : "Prepare my song"}
                     </button>
 
                     <p className="mt-3 text-center text-[10px] leading-5 text-slate-400">
-                      AI processing will be activated after backend integration.
+                      Your selected audio is processed securely by the SAGALE AI backend.
                     </p>
                   </div>
                 </section>
@@ -1024,6 +1198,7 @@ function App() {
                 </section>
               </div>
             </div>
+            )}
 
             {/* Footer */}
             <footer className="mt-10 flex flex-col justify-between gap-3 border-t border-white/[0.07] py-7 text-xs text-slate-500 sm:flex-row">
@@ -1039,6 +1214,41 @@ function App() {
           </div>
         </main>
       </div>
+
+      {modal && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onMouseDown={(event) => { if (event.target === event.currentTarget) setModal(""); }}>
+          <section role="dialog" aria-modal="true" aria-labelledby="modal-title" className={`${motionEnabled ? "sagale-modal" : ""} w-full max-w-lg rounded-3xl border border-white/10 bg-[#111827] p-6 shadow-2xl shadow-violet-950/30 sm:p-8`}>
+            <div className="mb-6 flex items-start justify-between gap-4">
+              <div><p className="mb-2 text-[10px] font-bold uppercase tracking-[0.2em] text-violet-300">SAGALE AI</p><h2 id="modal-title" className="text-xl font-bold">{modal === "settings" ? "Studio settings" : modal === "help" ? "Help center" : "Your profile"}</h2></div>
+              <button onClick={() => setModal("")} aria-label="Close dialog" className="rounded-xl p-2 text-slate-400 hover:bg-white/5 hover:text-white"><X size={19} /></button>
+            </div>
+            {modal === "settings" && (
+              <div className="space-y-3">
+                <label className="flex cursor-pointer items-center justify-between gap-4 rounded-2xl border border-white/[0.07] bg-[#0b1220] p-4">
+                  <span><span className="block text-sm font-semibold">Interface animations</span><span className="mt-1 block text-xs leading-5 text-slate-500">Use subtle motion and hover effects throughout the studio.</span></span>
+                  <input type="checkbox" checked={motionEnabled} onChange={(event) => { setMotionEnabled(event.target.checked); localStorage.setItem("sagale-motion", event.target.checked ? "on" : "off"); }} className="h-5 w-5 accent-violet-500" />
+                </label>
+                <div className="rounded-2xl border border-white/[0.07] bg-[#0b1220] p-4"><p className="text-sm font-semibold">Backend connection</p><p className="mt-1 text-xs text-slate-500">{backendStatus === "online" ? "Connected and ready to process audio." : backendStatus === "offline" ? "Not connected. Start the backend server and check again." : "Checking the backend…"}</p><button onClick={async () => { setBackendStatus("checking"); try { await checkBackendConnection(); setBackendStatus("online"); setNotice("Backend connection is working."); } catch { setBackendStatus("offline"); setNotice("Could not reach the backend at the configured API address."); } }} className="mt-3 rounded-lg border border-violet-400/20 px-3 py-2 text-xs font-semibold text-violet-200">Check connection</button></div>
+                <p className="px-1 text-[11px] leading-5 text-slate-500">Your browser’s reduced-motion preference is respected automatically.</p>
+              </div>
+            )}
+            {modal === "help" && (
+              <div className="space-y-3">
+                {[{ title: "1. Add a song", text: "Choose or drop an MP3, WAV, M4A, AAC, OGG, or FLAC file up to 25 MB." }, { title: "2. Choose languages", text: "Select the source language or automatic detection, then choose translation languages." }, { title: "3. Prepare and edit", text: "Run transcription, review the results in each tab, edit the text, then copy or export it." }, { title: "Where are my projects saved?", text: "Your processed lyrics are saved in this browser under My Projects and History." }].map((item) => <div key={item.title} className="rounded-2xl border border-white/[0.07] bg-[#0b1220] p-4"><h3 className="text-sm font-semibold">{item.title}</h3><p className="mt-1 text-xs leading-5 text-slate-400">{item.text}</p></div>)}
+                <p className="px-1 text-xs text-slate-500">Audio preparation requires the SAGALE backend and a configured OpenAI API key.</p>
+              </div>
+            )}
+            {modal === "profile" && (
+              <form onSubmit={(event) => { event.preventDefault(); saveProfileName(); }}>
+                <label htmlFor="profile-name" className="mb-2 block text-xs font-bold text-slate-400">Display name</label>
+                <input id="profile-name" autoFocus maxLength={32} value={nameDraft} onChange={(event) => setNameDraft(event.target.value)} className="w-full rounded-xl border border-white/10 bg-[#0b1220] px-4 py-3 text-sm outline-none focus:border-violet-400/50" />
+                <p className="mt-2 text-xs text-slate-500">This name is stored in this browser only.</p>
+                <div className="mt-6 flex justify-end gap-2"><button type="button" onClick={() => setModal("")} className="rounded-xl border border-white/10 px-4 py-2.5 text-sm text-slate-300">Cancel</button><button type="submit" className="rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-semibold">Save profile</button></div>
+              </form>
+            )}
+          </section>
+        </div>
+      )}
 
       {/* Notification */}
       {notice && (
