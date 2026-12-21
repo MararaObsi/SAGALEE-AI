@@ -28,7 +28,7 @@ import {
   X,
 } from "lucide-react";
 
-import { checkBackendConnection } from "./services/api";
+import { checkBackendConnection, uploadAudio } from "./services/api";
 
 const languages = [
   { code: "am", name: "Amharic", native: "አማርኛ" },
@@ -62,6 +62,8 @@ function App() {
   const [lyrics, setLyrics] = useState(initialLyrics);
   const [notice, setNotice] = useState("");
   const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [uploadedFile, setUploadedFile] = useState(null);
 
   // Create audio preview URL
   useEffect(() => {
@@ -124,12 +126,39 @@ function App() {
     }
 
     setFile(selectedFile);
+    setUploadedFile(null);
     setCurrentTime(0);
     setDuration(0);
     setPlaying(false);
     setLyrics(initialLyrics);
 
     setNotice("Your song has been added to the studio.");
+  };
+
+  // Upload selected audio to the backend
+  const handleUpload = async () => {
+    if (!file) {
+      setNotice("Please select a song before uploading.");
+      return;
+    }
+
+    if (uploadedFile) {
+      setNotice("This song has already been uploaded.");
+      return;
+    }
+
+    setUploading(true);
+    setNotice("Uploading your song to SAGALE AI...");
+
+    try {
+      const result = await uploadAudio(file);
+      setUploadedFile(result.file);
+      setNotice("Your song was uploaded successfully!");
+    } catch (error) {
+      setNotice(error.message || "Unable to upload your song.");
+    } finally {
+      setUploading(false);
+    }
   };
 
   // Play and pause audio
@@ -677,6 +706,39 @@ function App() {
                           }
                           onEnded={() => setPlaying(false)}
                         />
+
+                        <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="text-xs text-slate-500">
+                            {uploadedFile ? (
+                              <span className="flex items-center gap-2 text-emerald-300">
+                                <Check size={15} /> Uploaded successfully to the backend
+                              </span>
+                            ) : (
+                              "Your song is selected. Upload it to the SAGALE AI server."
+                            )}
+                          </div>
+
+                          <button
+                            onClick={handleUpload}
+                            disabled={uploading || Boolean(uploadedFile)}
+                            className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-5 py-3 text-sm font-bold shadow-lg shadow-violet-950/30 transition hover:from-violet-500 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            {uploading ? (
+                              <>
+                                <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+                                Uploading...
+                              </>
+                            ) : uploadedFile ? (
+                              <>
+                                <Check size={17} /> Uploaded
+                              </>
+                            ) : (
+                              <>
+                                <Upload size={17} /> Upload song to server
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </>
                     )}
 
